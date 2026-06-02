@@ -1,0 +1,209 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum SearchStatus {
+  ACTIVELY_LOOKING
+  IN_CONVERSATIONS
+  FOUND_ROOMMATE
+  PAUSING
+}
+
+enum SearchSituation {
+  LOOKING_SOLO
+  LOOKING_WITH_FRIEND
+  FILLING_ROOM
+}
+
+enum LeaseLength {
+  MONTH_TO_MONTH
+  SIX_MONTHS
+  TWELVE_MONTHS
+  FLEXIBLE
+}
+
+enum RoomType {
+  PRIVATE_BATH_FURNISHED
+  PRIVATE_BATH_UNFURNISHED
+  SHARED_BATH_FURNISHED
+  SHARED_BATH_UNFURNISHED
+}
+
+enum Importance {
+  DEALBREAKER
+  MATTERS
+  FLEXIBLE
+}
+
+enum SuccessSource {
+  MET_ON_APP
+  MET_ELSEWHERE
+  MET_THROUGH_MUTUAL
+  UNKNOWN
+}
+
+model User {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Layer 3 — never shown in UI
+  phoneE164         String  @unique
+  phoneVerified     Boolean @default(false)
+  contactsSyncedAt  DateTime?
+  contactsConsent   Boolean  @default(false)
+  lastActiveAt      DateTime @default(now())
+
+  // Layer 1 — public swipe card
+  firstName       String?
+  age             Int?
+  photoUrl        String?
+  searchStatus    SearchStatus    @default(ACTIVELY_LOOKING)
+  searchSituation SearchSituation?
+  neighborhood    String?  // legacy primary; use neighborhoods for full list
+  neighborhoods   String   @default("[]") // JSON string[]
+  moveInStart     DateTime?
+  moveInEnd       DateTime?
+  budgetMin         Int?
+  budgetMax         Int?
+  leaseLength       LeaseLength?
+  roomType          RoomType?
+  onboardingComplete Boolean @default(false)
+
+  // Layer 2 — revealed on match
+  lastName      String?
+  employer      String?
+  school        String?
+  instagram     String?
+  tiktok        String?
+  linkedin      String?
+  twitter       String?
+  contactPhone  String?
+  photoGallery  String @default("[]") // JSON array of URLs
+
+  // NYC qualifiers (Layer 2)
+  guarantorStatus     String?
+  incomeRange         String?
+  creditRating        String?
+  visaStatus          String?
+  brokerFeeTolerance  Boolean?
+
+  prompts       ProfilePrompt[]
+  compatibility CompatibilityAnswer[]
+  contactHashes ContactHash[]
+  likesSent     Like[]    @relation("LikesSent")
+  likesReceived Like[]    @relation("LikesReceived")
+  matchesA      Match[]   @relation("MatchUserA")
+  matchesB      Match[]   @relation("MatchUserB")
+  successEvents SuccessMetric[]
+  nudges        StatusNudge[]
+
+  @@index([searchStatus, onboardingComplete])
+}
+
+model ProfilePrompt {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  promptKey String
+  response  String
+  sortOrder Int    @default(0)
+
+  @@unique([userId, promptKey])
+}
+
+model CompatibilityAnswer {
+  id         String     @id @default(cuid())
+  userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dimension  String
+  selfValue  String
+  wantValue  String
+  importance Importance
+
+  @@unique([userId, dimension])
+}
+
+// Hashed phone numbers from contact sync — Layer 3
+model ContactHash {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hash      String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, hash])
+  @@index([hash])
+}
+
+// Anonymous like — neither party sees until mutual
+model Like {
+  id         String   @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  createdAt  DateTime @default(now())
+  fromUser   User     @relation("LikesSent", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser     User     @relation("LikesReceived", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@unique([fromUserId, toUserId])
+  @@index([toUserId])
+}
+
+model Skip {
+  id         String   @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  createdAt  DateTime @default(now())
+
+  @@unique([fromUserId, toUserId])
+  @@index([fromUserId])
+}
+
+model Match {
+  id           String   @id @default(cuid())
+  userAId      String
+  userBId      String
+  createdAt    DateTime @default(now())
+  layer2SeenAt DateTime?
+  userA        User     @relation("MatchUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB        User     @relation("MatchUserB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  @@unique([userAId, userBId])
+}
+
+model StatusNudge {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        String    // INACTIVITY_7D | POST_MATCH_2W
+  sentAt      DateTime  @default(now())
+  respondedAt DateTime?
+  autoPaused  Boolean   @default(false)
+}
+
+// V1 success metric — confirmed roommate matches
+model SuccessMetric {
+  id        String        @id @default(cuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source    SuccessSource
+  matchId   String?
+  createdAt DateTime      @default(now())
+
+  @@index([source, createdAt])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([token])
+}
